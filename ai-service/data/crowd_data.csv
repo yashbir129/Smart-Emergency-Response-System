@@ -1,0 +1,8 @@
+building,hour,students,emergency_type,risk
+Block A,9,80,FIRE,LOW
+Block B,13,180,FIRE,MEDIUM
+Library,15,230,MEDICAL,HIGH
+Main Gate,18,120,SECURITY,MEDIUM
+Block A,11,60,GAS_LEAK,LOW
+Block B,10,200,FIRE,HIGH
+Central Road,17,150,EARTHQUAKE,MEDIUM
