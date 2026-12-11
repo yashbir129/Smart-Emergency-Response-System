@@ -1,53 +1,141 @@
 # Smart Emergency Response System
 
-A campus emergency-response prototype with a React dashboard, Spring Boot API, persistent H2 database, and a separate FastAPI crowd-risk estimator.
+A campus emergency-response prototype for reporting incidents, reviewing and tracking response status, viewing incident locations on floor maps, and estimating crowd risk. The system has a React web application, a Spring Boot API, and a separate Python crowd-estimation service.
 
-## What it provides
+> **Safety note:** This is an informational prototype, not a substitute for emergency services, official campus procedures, or verified evacuation guidance. The floor maps support location selection; they are not validated evacuation plans.
 
-- Sign-in and role-aware screens for students, faculty, campus guards, security verifiers, and administrators.
-- Incident reporting with a floor selector and an individual room-selectable map for each of the six campus floors.
-- Security review before any reported incident becomes a campus-wide alert.
-- Role-specific instructions for students, faculty, and guards after verification.
-- A guard resolution request followed by a separate security decision to clear or retain the alert.
-- In-app incident updates every five seconds, visible status history, and floor-plan alert markers.
-- A separate, explicitly rule-based crowd-risk estimate from a user-supplied headcount.
+## Features
 
-Alerts are in-app only. Email, SMS, push notifications, dispatch integration, and live occupancy sensors are not configured.
+### Accounts and roles
 
-## Requirements
+- **Student** and **Faculty** users can register through the application.
+- The first administrator is created through the initial-setup flow when the database has no users.
+- **Guard**, **Security**, and additional **Admin** accounts are managed by an administrator.
+- The application uses server-side sessions, role-based authorization, and CSRF protection.
+- Administrators can view and create user accounts.
 
-- Java 25 or newer and Maven
-- Node.js and npm
-- Python 3.10+ for the AI service
+### Emergency reporting and response
+
+- Report an emergency with its type, severity, description, and map-selected floor and room.
+- Track incidents through the response workflow and view incident details and event history.
+- Show active incidents in the dashboard and on the corresponding floor map.
+- Provide role-specific informational guidance for active incidents.
+- Refresh incident data in the browser by polling the backend every five seconds.
+
+### Multi-floor map
+
+- Select a floor within the map section; only that floor's map is shown.
+- Choose a room/location on the selected map when creating a report.
+- Zoom the map from 50% to 300%, including Ctrl/Command + mouse-wheel zoom, and pan the enlarged map.
+- Display incident markers for the selected floor and room.
+
+The six floor images are in [`frontend/public/floors/`](frontend/public/floors/). They are enhanced versions of the available source image; upscaling cannot restore detail that was not present in the original.
+
+### Crowd-risk estimate
+
+The optional crowd-risk service accepts a building, hour, reported headcount, and emergency type. It returns a rule-based risk category and a capped estimate of people in the crowd. It does not read live occupancy data and is not a trained or validated prediction model.
+
+## User workflow
+
+1. Start the backend and web application; start the crowd-risk service to use crowd estimates.
+2. Set up the first administrator, or sign in with an existing account.
+3. A Student or Faculty user selects a floor in the map section, chooses a room, enters incident details, and submits the report.
+4. The incident is saved with status `REPORTED`. Security staff or an administrator reviews it and marks it `ACTIVE` or `FALSE_ALARM`.
+5. Active incidents appear in the dashboard. Guards can request resolution; Security or Admin can approve the request, returning it to `ACTIVE` if rejected. Security or Admin can also close an active incident directly with a note.
+6. Users see updated incident information as the dashboard polls the API. Status changes and notes are retained in the incident event history.
+
+### Incident status lifecycle
+
+| Current status | Action | Result |
+| --- | --- | --- |
+| `REPORTED` | Security/Admin verifies the report | `ACTIVE` |
+| `REPORTED` | Security/Admin marks it a false alarm | `FALSE_ALARM` |
+| `ACTIVE` | Guard/Admin requests resolution | `RESOLUTION_REQUESTED` |
+| `ACTIVE` | Security/Admin closes it with a note | `RESOLVED` |
+| `RESOLUTION_REQUESTED` | Security/Admin approves | `RESOLVED` |
+| `RESOLUTION_REQUESTED` | Security/Admin rejects | `ACTIVE` |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[Campus users] --> B[React browser application]
+    B -->|Session-authenticated REST and CSRF| API[Spring Boot API]
+    API --> SEC[Spring Security and role checks]
+    API --> SVC[Emergency and guidance services]
+    SVC --> DB[(Spring Data JPA / H2)]
+    B -->|Crowd estimate request| AI[FastAPI crowd-risk service]
+    AI -->|Risk category and estimate| B
+    B -.->|Incident refresh every 5 seconds| API
+```
+
+- **Frontend:** React renders the dashboard, maps, report form, review tools, and crowd-risk form. Vite provides the development server and production build.
+- **Backend:** Spring Boot exposes REST endpoints, handles authentication and authorization, validates requests, manages emergency status transitions, and stores records through Spring Data JPA.
+- **Database:** H2 is the default local database and the database configured by the Render blueprint, with a persistent disk for hosted data. The MySQL driver is also declared for alternative datasource configurations.
+- **Crowd-risk service:** FastAPI accepts a separate estimate request and returns JSON. It is not required for reporting or reviewing emergencies.
+- **Updates:** The dashboard uses five-second REST polling. The project declares a WebSocket dependency, but WebSocket broadcasts are not part of the current application behavior.
+
+### Emergency API workflow
+
+The backend returns emergency records with their status, floor/room location, timestamps, and event history. Access is role-aware: Security/Admin can review the full queue; other signed-in users see active incidents and incidents they reported.
+
+The backend also contains a legacy static route graph. It does not correspond to the current six floor maps and is **not a verified route planner**. Do not rely on it for evacuation decisions.
+
+## Outputs
+
+- **Dashboard:** incident counts, active alerts, review items, and role-appropriate actions.
+- **Map:** selected-floor view with incident locations and room selection for reports.
+- **Incident record:** current status, reported location and details, timestamps, and a history of response events and notes.
+- **Crowd estimate:** risk category (`LOW`, `MEDIUM`, or `HIGH`) and a reported crowd estimate capped at 250 people. The current thresholds are `LOW` for up to 100 people, `MEDIUM` for 101–200, and `HIGH` above 200.
+- **API responses:** JSON for authentication, user administration, emergency workflows, guidance, and crowd estimates.
+
+The crowd estimate uses only the submitted headcount. It is not live occupancy, medical advice, or a safety determination.
+
+## Languages, technologies, and tools
+
+| Area | Technologies |
+| --- | --- |
+| Frontend | JavaScript, JSX, CSS, React 19, Vite 8 |
+| Backend | Java 25, Spring Boot 3.5, Spring MVC, Spring Security, Spring Data JPA, Bean Validation |
+| Database | H2 by default; MySQL Connector/J dependency available for alternative configuration |
+| Crowd-risk API | Python 3.10+, FastAPI, Pydantic, Uvicorn |
+| Build and checks | Maven, npm, Oxlint, JUnit/Spring Boot Test |
+| Deployment | Docker and Render Blueprint (`render.yaml`) |
+| Version control | Git and GitHub |
+
+The SQL files under [`database/`](database/) are reference/legacy scripts; the running application manages its schema through JPA. The crowd service currently uses simple rules, not machine learning. Its optional training-related files are not used to serve predictions.
 
 ## Project layout
 
 ```text
-backend/       Spring Boot API, source, tests, and Maven build
-frontend/      React/Vite dashboard and static assets
-ai-service/    FastAPI crowd-risk service and optional training example
-database/      SQL schema and sample data references
-docs/          API documentation, requirements, and reference assets
-render.yaml    Render deployment blueprint
+backend/                 Spring Boot API, security, persistence, and tests
+frontend/                React/Vite client and floor-map assets
+ai-service/              FastAPI crowd-risk service
+database/                Reference/legacy SQL scripts
+docs/                    Supporting documentation and assets
+render.yaml              Render service and deployment configuration
 ```
-
-Generated environments and build output are excluded by the root `.gitignore` and can be recreated using the commands below. The local H2 database files in `backend/` contain application data; keep or back them up if you need to preserve local accounts and incidents.
-The original floor-plan reference is in `docs/assets/`; the dashboard uses the six individual maps in `frontend/public/floors/`. Users select a floor in the map section before choosing a room.
 
 ## Run locally
 
-Run each service in its own terminal from the workspace root.
+### Requirements
 
-### 1. Backend API
+- Java 25 and Maven
+- Node.js and npm
+- Python 3.10+ and pip (only needed for the crowd-risk service)
+
+Run each service in its own terminal from the project root.
+
+### 1. Start the backend
 
 ```powershell
 Set-Location .\backend
 mvn spring-boot:run
 ```
 
-The backend listens on `http://localhost:8080` and stores local data in `backend/emergency_system.mv.db` using H2. Do not start a second backend against the same database file. For database-lock recovery, stop the old process first and back up the `.mv.db`, `.trace.db`, and `.lock.db` files before moving a stale lock aside.
+The API starts on `http://localhost:8080`. The default local configuration uses a file-backed H2 database. On first run, open the web application and complete the initial administrator setup.
 
-### 2. Frontend
+### 2. Start the frontend
 
 ```powershell
 Set-Location .\frontend
@@ -55,51 +143,32 @@ npm install
 npm run dev
 ```
 
-Open the Vite URL (normally `http://localhost:5173`). The browser talks to the backend at `http://localhost:8080` and the crowd-risk service at `http://localhost:8000`.
+Open the local URL printed by Vite (normally `http://localhost:5173`). The frontend calls the backend directly at `http://localhost:8080` by default; configure `VITE_API_BASE_URL` when using a different backend URL. The backend CORS settings must allow the frontend's origin.
 
-On a new database, create the first administrator from the sign-in page. The setup endpoint is disabled after the first account is saved. The administrator can create faculty, guard, security, and other administrator accounts. Students and faculty can self-register; privileged roles cannot.
-
-To review incidents, sign in with a provisioned `SECURITY` account or an `ADMIN` account using the matching role in the sign-in form. Security and administrators can verify reports, mark pending reports or active alerts as false alarms, close active incidents as resolved with a required note, and review guard resolution requests. False alarms and resolved incidents are removed from active alerts but retained in incident history.
-
-#### Recover administrator access while preserving data
-
-If existing administrator credentials are unavailable, stop the running backend first. From an interactive PowerShell terminal, run the recovery task below. It creates an additional administrator account in the existing database, does not delete or change existing accounts or incidents, and prompts for a new password without echoing it. Use an email address not already assigned to an account and a password of 12–72 characters.
-
-```powershell
-Set-Location .\backend
-mvn spring-boot:run "-Dspring-boot.run.jvmArguments=-Dapp.admin-recovery.enabled=true -Dspring.main.web-application-type=none"
-```
-
-The recovery runner is disabled during normal app startup and is only enabled by the explicit local command above. Once it reports success, start the backend normally, sign in with the new account as **Administrator**, and create a **Security verifier** account in **Manage accounts**. Never use a shared or hard-coded default password.
-
-### 3. Crowd-risk service
+### 3. (Optional) Start the crowd-risk service
 
 ```powershell
 Set-Location .\ai-service
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python -m uvicorn app:app --reload --port 8000
+uvicorn app:app --reload --host 0.0.0.0 --port 8000
 ```
 
-The service currently uses a documented threshold-based baseline, not a trained or validated production model. Its estimate uses only the headcount entered by the user; it does not read occupancy sensors or affect incident status and response decisions.
-The `training/` script and `data/` CSV are optional examples and are not used by the running API. The API dependencies are listed in `ai-service/requirements.txt`; the optional training dependencies are in `ai-service/training/requirements.txt`.
+The service listens on `http://localhost:8000`. Configure `VITE_AI_API_BASE_URL` when the crowd-risk service uses a different URL.
 
-## Deploy publicly on Render
+## API route groups
 
-The root `render.yaml` defines a React static site, Spring Boot API, and crowd-risk API. Push this project to a Git repository, then create a **Blueprint** in Render and connect that repository. Render will build the services and configure their public URLs. The backend uses a persistent disk for H2; this requires a paid Render web-service plan. Keep the disk attached to the backend service.
+| Route group | Purpose |
+| --- | --- |
+| `/api/auth` | CSRF token, initial setup, registration, login, current session, and logout |
+| `/api/emergencies` | List/create incidents, guidance, verification, false-alarm, resolution request, approval/rejection, and closure actions |
+| `/api/admin/users` | Administrator-only user listing and account creation |
+| `/predict/crowd` | Crowd-risk estimate on the separate FastAPI service |
 
-After deployment, open the frontend URL and create the first administrator from the initial setup screen. This creates a new, empty hosted database; local accounts and incidents are not copied automatically. Use HTTPS URLs and unique credentials. Do not put real emergency, health, or personal data into this demonstration system; it is not a validated life-safety service.
+Authentication uses an HTTP session cookie and CSRF tokens for state-changing requests. Exact request/response fields are defined by the controller and service implementations.
 
-## Emergency response lifecycle
-
-1. A signed-in user submits an incident. It is saved as `REPORTED` and appears in the security verification queue and campus incident feed as awaiting verification; it is not shown as a campus-wide active alert yet.
-2. A security verifier confirms it, changing the status to `ACTIVE`. The dashboard then displays the alert and instructions tailored to each account’s role. Security can instead mark an unverified report `FALSE_ALARM`.
-3. A guard responds using the guard instructions. When the incident is handled, the guard can submit a resolution note, changing the state to `RESOLUTION_REQUESTED`. Security can also close an active incident directly with a required resolution note.
-4. Security reviews a guard's request. Approval changes the status to `RESOLVED` and removes the active map alert. Rejection returns the incident to `ACTIVE`. False alarms and resolved incidents remain in incident history.
-5. Status changes and reviewer notes are recorded in the incident history.
-
-## Build and tests
+## Build and test
 
 ```powershell
 Set-Location .\backend
@@ -112,6 +181,16 @@ npm run lint
 npm run build
 ```
 
-## Limitations
+## Deployment
 
-This is a demonstration system, not a life-safety or dispatch platform. The floor plans support location selection only; they do not provide verified evacuation routing. Follow responders and approved emergency procedures. In-app polling is not a guaranteed alert channel. The crowd estimate is a rule-based prototype, not a validated ML model or live occupancy reading.
+[`render.yaml`](render.yaml) defines the frontend, Spring Boot backend, and crowd-risk service. The hosted backend is configured to use H2 on a persistent disk. Ensure the disk and environment settings are retained when changing the deployment; an ephemeral filesystem will not preserve the database across restarts. Configure production secrets and service URLs in the hosting environment rather than committing them to source control.
+
+## Limitations and safety
+
+- The application is a prototype and does not contact emergency services, campus dispatch, or first responders.
+- No SMS, email, or push-notification delivery is implemented; the browser refreshes incident data by polling.
+- Crowd-risk output is a simple headcount threshold, not a live sensor reading or validated prediction.
+- Floor maps are for location selection only. Their room labels are not connected to a verified evacuation-routing system.
+- The backend's legacy static route graph does not match the current maps; guidance must not be treated as an official evacuation route.
+- Enhanced map images may still lack detail because their source image has limited resolution.
+- Protect administrator credentials, production secrets, database storage, and the H2 console. Do not expose development settings or example credentials in a public deployment.
